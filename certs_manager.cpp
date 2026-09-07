@@ -808,15 +808,25 @@ void Manager::generateCSRHelper(
     lg2::info("Given Key pair algorithm, KEYPAIRALGORITHM:{KEYPAIRALGORITHM}",
               "KEYPAIRALGORITHM", keyPairAlgorithm);
 
+    // EC and RSA sign with SHA-256. ML-DSA has an intrinsic hash, so it
+    // signs with a null message digest.
+    const EVP_MD* sigDigest = EVP_sha256();
+
     // Used EC algorithm as default if user did not give algorithm type.
     if (keyPairAlgorithm == "RSA")
         pKey = getRSAKeyPair(keyBitLength);
     else if ((keyPairAlgorithm == "EC") || (keyPairAlgorithm.empty()))
         pKey = generateECKeyPair(keyCurveId);
+    else if (keyPairAlgorithm == mldsaKeyPairAlgorithm)
+    {
+        pKey = generateMLDSAKeyPair();
+        sigDigest = nullptr;
+    }
     else
     {
         lg2::error("Given Key pair algorithm is not supported. Supporting "
-                   "RSA and EC only");
+                   "RSA, EC, and {MLDSA} only",
+                   "MLDSA", mldsaKeyPairAlgorithm);
         elog<InvalidArgument>(
             Argument::ARGUMENT_NAME("KEYPAIRALGORITHM"),
             Argument::ARGUMENT_VALUE(keyPairAlgorithm.c_str()));
@@ -833,8 +843,7 @@ void Manager::generateCSRHelper(
     // Write private key to file
     writePrivateKey(pKey, defaultPrivateKeyFileName);
 
-    // set sign key of x509 req
-    ret = X509_REQ_sign(x509Req.get(), pKey.get(), EVP_sha256());
+    ret = X509_REQ_sign(x509Req.get(), pKey.get(), sigDigest);
     if (ret == 0)
     {
         lg2::error("Error occurred while signing key of x509");
@@ -933,6 +942,42 @@ EVPPkeyPtr Manager::generateRSAKeyPair(const int64_t keyBitLength)
         elog<InternalFailure>();
     }
 
+    return {pKey, &::EVP_PKEY_free};
+#endif
+}
+
+EVPPkeyPtr Manager::generateMLDSAKeyPair()
+{
+#if (OPENSSL_VERSION_NUMBER < 0x30500000L)
+    lg2::error("{MLDSA} key generation requires OpenSSL >= 3.5.0", "MLDSA",
+               mldsaKeyPairAlgorithm);
+    elog<InternalFailure>();
+#else
+    auto ctx = std::unique_ptr<EVP_PKEY_CTX, decltype(&::EVP_PKEY_CTX_free)>(
+        EVP_PKEY_CTX_new_from_name(nullptr, mldsaKeyPairAlgorithm, nullptr),
+        &::EVP_PKEY_CTX_free);
+    if (!ctx)
+    {
+        lg2::error("Error creating EVP_PKEY_CTX for {MLDSA}", "MLDSA",
+                   mldsaKeyPairAlgorithm);
+        ERR_print_errors_fp(stderr);
+        elog<InternalFailure>();
+    }
+    if (EVP_PKEY_keygen_init(ctx.get()) <= 0)
+    {
+        lg2::error("Error initializing {MLDSA} keygen context", "MLDSA",
+                   mldsaKeyPairAlgorithm);
+        ERR_print_errors_fp(stderr);
+        elog<InternalFailure>();
+    }
+    EVP_PKEY* pKey = nullptr;
+    if (EVP_PKEY_keygen(ctx.get(), &pKey) <= 0)
+    {
+        lg2::error("Error generating {MLDSA} key pair", "MLDSA",
+                   mldsaKeyPairAlgorithm);
+        ERR_print_errors_fp(stderr);
+        elog<InternalFailure>();
+    }
     return {pKey, &::EVP_PKEY_free};
 #endif
 }

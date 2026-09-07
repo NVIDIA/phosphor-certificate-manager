@@ -9,10 +9,12 @@
 #include <openssl/bio.h>
 #include <openssl/buffer.h>
 #include <openssl/evp.h>
+#include <openssl/opensslv.h>
 #include <openssl/ossl_typ.h>
 #include <openssl/pem.h>
 #include <openssl/rsa.h>
 #include <openssl/x509.h>
+#include <sys/wait.h>
 #include <systemd/sd-event.h>
 #include <unistd.h>
 
@@ -22,6 +24,7 @@
 #include <xyz/openbmc_project/Common/error.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +35,7 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -1670,6 +1674,110 @@ TEST_F(TestCertificates, TestGenerateCSRwithUnsupportedKeyPairAlgorithm)
                         unstructuredName);
     EXPECT_FALSE(fs::exists(csrPath));
     EXPECT_FALSE(fs::exists(privateKeyPath));
+}
+
+#if (OPENSSL_VERSION_NUMBER >= 0x30500000L)
+/** @brief Poll for a complete CSR file written by the CSR child process.
+ *  @return The parsed CSR, or nullptr if none was readable before the timeout
+ */
+static std::unique_ptr<X509_REQ, decltype(&::X509_REQ_free)> waitForCSR(
+    const std::string& csrPath, std::chrono::seconds timeout)
+{
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (true)
+    {
+        if (FILE* fp = std::fopen(csrPath.c_str(), "r"))
+        {
+            std::unique_ptr<X509_REQ, decltype(&::X509_REQ_free)> req(
+                PEM_read_X509_REQ(fp, nullptr, nullptr, nullptr),
+                &::X509_REQ_free);
+            std::fclose(fp);
+            if (req)
+            {
+                return req;
+            }
+        }
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return {nullptr, &::X509_REQ_free};
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+}
+#endif
+
+/** @brief Check ML-DSA-87 CSR generation. With OpenSSL >= 3.5 the CSR must
+ * carry an ML-DSA-87 key and a valid self-signature. KeyBitLength and
+ * KeyCurveId are set to RSA/EC values to check that ML-DSA ignores them.
+ * Older OpenSSL has no ML-DSA, so key generation fails in the child process
+ * and neither the CSR nor the private key file is written.
+ */
+TEST_F(TestCertificates, TestGenerateCSRwithMLDSA87KeyPairAlgorithm)
+{
+    std::string endpoint("https");
+    std::string unit;
+    CertificateType type = CertificateType::server;
+    std::string installPath(certDir + "/" + certificateFile);
+    std::string csrPath(certDir + "/" + CSRFile);
+    std::string privateKeyPath(certDir + "/" + privateKeyFile);
+    std::vector<std::string> alternativeNames{"localhost1", "localhost2"};
+    std::string challengePassword("Password");
+    std::string city("HYB");
+    std::string commonName("abc.com");
+    std::string contactPerson("Admin");
+    std::string country("IN");
+    std::string email("admin@in.ibm.com");
+    std::string givenName("givenName");
+    std::string initials("G");
+    // Ignored for ML-DSA: the parameter set fixes the key size
+    int64_t keyBitLength(2048);
+    std::string keyCurveId("secp384r1");
+    std::string keyPairAlgorithm(mldsaKeyPairAlgorithm);
+    std::vector<std::string> keyUsage{"serverAuth", "clientAuth"};
+    std::string organization("IBM");
+    std::string organizationalUnit("orgUnit");
+    std::string state("TS");
+    std::string surname("surname");
+    std::string unstructuredName("unstructuredName");
+    auto objPath = std::string(objectNamePrefix) + '/' +
+                   certificateTypeToString(type) + '/' + endpoint;
+    auto event = sdeventplus::Event::get_default();
+    Manager manager(bus, event, objPath.c_str(), type, std::move(unit),
+                    std::move(installPath));
+    Status status = Status::success;
+    CSR csr(bus, objPath.c_str(), csrPath.c_str(), status);
+    MainApp mainApp(&manager, &csr);
+    mainApp.generateCSR(alternativeNames, challengePassword, city, commonName,
+                        contactPerson, country, email, givenName, initials,
+                        keyBitLength, keyCurveId, keyPairAlgorithm, keyUsage,
+                        organization, organizationalUnit, state, surname,
+                        unstructuredName);
+    // CSR and private key are generated in a child process
+#if (OPENSSL_VERSION_NUMBER >= 0x30500000L)
+    auto req = waitForCSR(csrPath, std::chrono::seconds(30));
+    ASSERT_NE(nullptr, req);
+    EXPECT_TRUE(fs::exists(privateKeyPath));
+    EVP_PKEY* pubKey = X509_REQ_get0_pubkey(req.get());
+    ASSERT_NE(nullptr, pubKey);
+    EXPECT_EQ(1, EVP_PKEY_is_a(pubKey, mldsaKeyPairAlgorithm));
+    EXPECT_EQ(1, X509_REQ_verify(req.get(), pubKey));
+    // The written private key must be the one the CSR was made from
+    FILE* fp = std::fopen(privateKeyPath.c_str(), "r");
+    ASSERT_NE(nullptr, fp);
+    std::unique_ptr<EVP_PKEY, decltype(&::EVP_PKEY_free)> privKey(
+        PEM_read_PrivateKey(fp, nullptr, nullptr, nullptr), &::EVP_PKEY_free);
+    std::fclose(fp);
+    ASSERT_NE(nullptr, privKey);
+    EXPECT_EQ(1, EVP_PKEY_eq(privKey.get(), pubKey));
+#else
+    // Wait for the CSR child process: key generation must fail in it.
+    int wstatus = 0;
+    ASSERT_GT(waitpid(-1, &wstatus, 0), 0);
+    ASSERT_TRUE(WIFEXITED(wstatus));
+    EXPECT_EQ(EXIT_FAILURE, WEXITSTATUS(wstatus));
+    EXPECT_FALSE(fs::exists(csrPath));
+    EXPECT_FALSE(fs::exists(privateKeyPath));
+#endif
 }
 
 /** @brief Check if InvalidCommonName is thrown when CommonName is empty string.

@@ -27,6 +27,9 @@
 namespace phosphor::certs
 {
 
+/** @brief KeyPairAlgorithm value and OpenSSL algorithm name for ML-DSA-87 */
+constexpr auto mldsaKeyPairAlgorithm = "ML-DSA-87";
+
 namespace internal
 {
 using ManagerInterface = sdbusplus::server::object_t<
@@ -231,6 +234,13 @@ class Manager : public internal::ManagerInterface
      */
     std::unique_ptr<EVP_PKEY, decltype(&::EVP_PKEY_free)> generateECKeyPair(
         const std::string& pKeyCurveId);
+
+    /** @brief Generate ML-DSA-87 key pair using OpenSSL >= 3.5.0 native
+     *         EVP provider (NIST FIPS 204). No curve or bit-length parameter.
+     *  @return Pointer to ML-DSA-87 private key
+     */
+    std::unique_ptr<EVP_PKEY, decltype(&::EVP_PKEY_free)>
+        generateMLDSAKeyPair();
 
     /** @brief Write private key data to file
      *
