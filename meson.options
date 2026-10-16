@@ -38,6 +38,13 @@ option(
 )
 
 option(
+    'config-tpm',
+    type: 'feature',
+    value: 'disabled',
+    description: 'Install TPM endorsement cert configs',
+)
+
+option(
     'config-profiles',
     type: 'feature',
     description: 'Install profile cert configs',

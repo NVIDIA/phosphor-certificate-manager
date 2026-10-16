@@ -31,6 +31,7 @@ enum class CertificateType
     client,
     securebootDatabase,
     authorityBios,
+    tpm,
     unsupported,
 };
 
@@ -48,6 +49,8 @@ inline constexpr const char* certificateTypeToString(CertificateType type)
             return "client";
         case CertificateType::securebootDatabase:
             return "secureBootDatabase";
+        case CertificateType::tpm:
+            return "tpm";
         default:
             return "unsupported";
     }
@@ -74,6 +77,10 @@ inline constexpr CertificateType stringToCertificateType(std::string_view type)
     if (type == "secureBootDatabase")
     {
         return CertificateType::securebootDatabase;
+    }
+    if (type == "tpm")
+    {
+        return CertificateType::tpm;
     }
     return CertificateType::unsupported;
 }

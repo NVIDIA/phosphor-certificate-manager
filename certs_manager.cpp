@@ -270,7 +270,8 @@ Manager::Manager(sdbusplus::bus_t& bus, sdeventplus::Event& event,
 std::string Manager::install(const std::string filePath)
 {
     if (certType == CertificateType::server ||
-        certType == CertificateType::client)
+        certType == CertificateType::client ||
+        certType == CertificateType::tpm)
     {
         if (!installedCerts.empty())
         {
@@ -581,6 +582,10 @@ void Manager::deleteCertificate(const Certificate* const certificate)
         }
         auto objectPath = certificate->getObjectPath();
         installedCerts.erase(certIt);
+        if (certType == CertificateType::tpm && installedCerts.empty())
+        {
+            certIdCounter = 1;
+        }
         storageUpdate();
         reloadOrReset(unitToRestart);
         // send an event

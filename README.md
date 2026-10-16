@@ -19,7 +19,7 @@ Usage: ./phosphor-certificate-manager [options]
 Options:
     --help            Print this menu
     --type            certificate type
-                      Valid types: client,server,authority
+                      Valid types: client,server,authority,tpm
     --endpoint        d-bus endpoint
     --path            certificate file path
     --unit=<name>     Optional systemd unit need to reload
@@ -50,6 +50,19 @@ Options:
 ```bash
 ./phosphor-certificate-manager --type=client --endpoint=ldap \
     --path=/etc/nslcd/certs/cert.pem
+```
+
+### TPM endorsement certificate management
+
+**Purpose:** Hold the endorsement key certificate of a host attached TPM. The
+BMC cannot read the TPM; the host firmware installs the certificate over the
+Redfish host interface. One instance per TPM, one certificate per instance;
+to replace it, delete and install again. The endpoint is the TPM's inventory
+object leaf name.
+
+```bash
+./phosphor-certificate-manager --type=tpm --endpoint=TPM_0 \
+    --path=/var/lib/phosphor-certificate-manager/tpm/TPM_0/cert.pem
 ```
 
 ## D-Bus Interface
