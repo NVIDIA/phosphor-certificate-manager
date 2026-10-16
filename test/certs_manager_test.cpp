@@ -387,6 +387,154 @@ TEST_F(TestCertificates, InvokeClientInstall)
     eventLoop(5);
 }
 
+/** @brief The tpm type round trips through both string mappings.
+ */
+TEST(CertificateTypeMapping, TpmRoundTrip)
+{
+    EXPECT_EQ(stringToCertificateType("tpm"), CertificateType::tpm);
+    EXPECT_STREQ(certificateTypeToString(CertificateType::tpm), "tpm");
+    EXPECT_EQ(stringToCertificateType(
+                  certificateTypeToString(CertificateType::tpm)),
+              CertificateType::tpm);
+}
+
+/** @brief A TPM endorsement certificate installs as a single file with no
+ * private key, and is published at <objPath>/1.
+ */
+TEST_F(TestCertificates, InvokeTpmInstall)
+{
+    std::string endpoint("TPM_0");
+    CertificateType type = CertificateType::tpm;
+    std::string installPath(certDir + "/" + certificateFile);
+    std::string verifyUnit(ManagerInTest::unitToRestartInTest);
+    auto objPath = std::string(objectNamePrefix) + '/' +
+                   certificateTypeToString(type) + '/' + endpoint;
+    auto event = sdeventplus::Event::get_default();
+    bus.attach_event(event.get(), SD_EVENT_PRIORITY_NORMAL);
+    ManagerInTest manager(bus, event, objPath.c_str(), type, verifyUnit,
+                          installPath);
+    EXPECT_CALL(manager, reloadOrReset(Eq(ManagerInTest::unitToRestartInTest)))
+        .WillOnce(Return());
+    MainApp mainApp(&manager);
+    EXPECT_FALSE(fs::exists(rsaPrivateKeyFilePath));
+    mainApp.install(certificateFile);
+    EXPECT_TRUE(fs::exists(installPath));
+    EXPECT_TRUE(compareFiles(certificateFile, installPath));
+
+    std::vector<std::unique_ptr<Certificate>>& certs =
+        manager.getCertificates();
+    ASSERT_EQ(certs.size(), 1);
+    EXPECT_EQ(certs[0]->getObjectPath(), objPath + "/1");
+    EXPECT_FALSE(certs[0]->subject().empty());
+    EXPECT_FALSE(certs[0]->issuer().empty());
+    eventLoop(5);
+}
+
+/** @brief A second install on a TPM instance is refused with
+ * CertificateLimitReached,
+ * whether it is the same certificate or a different one, and the installed
+ * certificate is left in place.
+ */
+TEST_F(TestCertificates, InvokeTpmInstallTwiceThrowsLimitReached)
+{
+    std::string endpoint("TPM_0");
+    CertificateType type = CertificateType::tpm;
+    std::string installPath(certDir + "/" + certificateFile);
+    std::string verifyUnit(ManagerInTest::unitToRestartInTest);
+    auto objPath = std::string(objectNamePrefix) + '/' +
+                   certificateTypeToString(type) + '/' + endpoint;
+    auto event = sdeventplus::Event::get_default();
+    bus.attach_event(event.get(), SD_EVENT_PRIORITY_NORMAL);
+    ManagerInTest manager(bus, event, objPath.c_str(), type, verifyUnit,
+                          installPath);
+    EXPECT_CALL(manager, reloadOrReset(Eq(ManagerInTest::unitToRestartInTest)))
+        .WillOnce(Return());
+    MainApp mainApp(&manager);
+    mainApp.install(certificateFile);
+    std::string firstCert = certificateFile + ".first";
+    fs::copy_file(certificateFile, firstCert,
+                  fs::copy_options::overwrite_existing);
+
+    using CertificateLimitReached =
+        sdbusplus::xyz::openbmc_project::Certs::Error::CertificateLimitReached;
+    EXPECT_THROW(mainApp.install(certificateFile), CertificateLimitReached);
+
+    createNewCertificate(true);
+    EXPECT_THROW(mainApp.install(certificateFile), CertificateLimitReached);
+
+    EXPECT_EQ(manager.getCertificates().size(), 1);
+    EXPECT_TRUE(compareFiles(firstCert, installPath));
+    fs::remove(firstCert);
+    eventLoop(5);
+}
+
+/** @brief Delete removes the TPM certificate object and file, after which a
+ * new certificate can be installed.
+ */
+TEST_F(TestCertificates, TpmDeleteThenInstall)
+{
+    std::string endpoint("TPM_0");
+    CertificateType type = CertificateType::tpm;
+    std::string installPath(certDir + "/" + certificateFile);
+    std::string verifyUnit(ManagerInTest::unitToRestartInTest);
+    auto objPath = std::string(objectNamePrefix) + '/' +
+                   certificateTypeToString(type) + '/' + endpoint;
+    auto event = sdeventplus::Event::get_default();
+    bus.attach_event(event.get(), SD_EVENT_PRIORITY_NORMAL);
+    ManagerInTest manager(bus, event, objPath.c_str(), type, verifyUnit,
+                          installPath);
+    EXPECT_CALL(manager, reloadOrReset(Eq(ManagerInTest::unitToRestartInTest)))
+        .WillRepeatedly(Return());
+    MainApp mainApp(&manager);
+    mainApp.install(certificateFile);
+
+    std::vector<std::unique_ptr<Certificate>>& certs =
+        manager.getCertificates();
+    ASSERT_EQ(certs.size(), 1);
+    certs[0]->delete_();
+    EXPECT_TRUE(certs.empty());
+    EXPECT_FALSE(fs::exists(installPath));
+
+    createNewCertificate(true);
+    mainApp.install(certificateFile);
+    ASSERT_EQ(certs.size(), 1);
+    EXPECT_EQ(certs[0]->getObjectPath(), objPath + "/1");
+    EXPECT_TRUE(fs::exists(installPath));
+    EXPECT_TRUE(compareFiles(certificateFile, installPath));
+    eventLoop(5);
+}
+
+/** @brief A TPM certificate already on disk is restored when the manager
+ * starts, with the same object path.
+ */
+TEST_F(TestCertificates, TpmRestoreOnStart)
+{
+    std::string endpoint("TPM_0");
+    CertificateType type = CertificateType::tpm;
+    std::string installPath(certDir + "/" + certificateFile);
+    std::string verifyUnit(ManagerInTest::unitToRestartInTest);
+    auto objPath = std::string(objectNamePrefix) + '/' +
+                   certificateTypeToString(type) + '/' + endpoint;
+    auto event = sdeventplus::Event::get_default();
+    bus.attach_event(event.get(), SD_EVENT_PRIORITY_NORMAL);
+    fs::copy_file(certificateFile, installPath,
+                  fs::copy_options::overwrite_existing);
+    ManagerInTest manager(bus, event, objPath.c_str(), type, verifyUnit,
+                          installPath);
+    MainApp mainApp(&manager);
+
+    std::vector<std::unique_ptr<Certificate>>& certs =
+        manager.getCertificates();
+    ASSERT_EQ(certs.size(), 1);
+    EXPECT_EQ(certs[0]->getObjectPath(), objPath + "/1");
+    EXPECT_TRUE(compareFiles(certificateFile, installPath));
+
+    using CertificateLimitReached =
+        sdbusplus::xyz::openbmc_project::Certs::Error::CertificateLimitReached;
+    EXPECT_THROW(mainApp.install(certificateFile), CertificateLimitReached);
+    eventLoop(5);
+}
+
 /** @brief Check if storage install routine is invoked for storage setup
  */
 TEST_F(TestCertificates, InvokeAuthorityInstall)

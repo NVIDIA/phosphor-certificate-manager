@@ -1,0 +1,12 @@
+#D-Bus object path
+#example: /xyz/openbmc_project/certs/tpm/TPM_0
+ENDPOINT=TPM_0
+
+#Path for the certificate file
+CERTPATH=/var/lib/phosphor-certificate-manager/tpm/TPM_0/cert.pem
+
+#Units to restart
+UNIT=""
+
+#Type of the service
+TYPE=tpm

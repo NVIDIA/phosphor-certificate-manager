@@ -243,6 +243,7 @@ Certificate::Certificate(sdbusplus::bus_t& bus, const std::string& objPath,
     typeFuncMap[CertificateType::authorityBios] = [](const std::string&) {};
     typeFuncMap[CertificateType::securebootDatabase] = [](const std::string&) {
     };
+    typeFuncMap[CertificateType::tpm] = [](const std::string&) {};
 
     auto appendPrivateKey = [this](const std::string& filePath) {
         checkAndAppendPrivateKey(filePath);
@@ -254,6 +255,7 @@ Certificate::Certificate(sdbusplus::bus_t& bus, const std::string& objPath,
     appendKeyMap[CertificateType::authorityBios] = [](const std::string&) {};
     appendKeyMap[CertificateType::securebootDatabase] = [](const std::string&) {
     };
+    appendKeyMap[CertificateType::tpm] = [](const std::string&) {};
 
     // Generate certificate file path
     certFilePath = generateCertFilePath(uploadPath);

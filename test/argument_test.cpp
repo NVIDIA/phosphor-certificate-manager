@@ -49,6 +49,19 @@ TEST(ProcessArguments, OnSuccessAuthorityType)
     EXPECT_EQ(arguments.unit, "ghi");
 }
 
+TEST(ProcessArguments, OnSuccessTpmType)
+{
+    Arguments arguments;
+    std::vector<const char*> argv = {"binary",     "--type", "tpm",
+                                     "--endpoint", "TPM_0",  "--path",
+                                     "def"};
+    EXPECT_EQ(processArguments(argv.size(), argv.data(), arguments), 0);
+    EXPECT_EQ(arguments.typeStr, "tpm");
+    EXPECT_EQ(arguments.endpoint, "TPM_0");
+    EXPECT_EQ(arguments.path, "def");
+    EXPECT_TRUE(arguments.unit.empty());
+}
+
 TEST(ProcessArguments, UnitIsOptional)
 {
     Arguments arguments;

@@ -96,6 +96,19 @@ if not get_option('config-profiles').disabled()
     endforeach
 endif
 
+if not get_option('config-tpm').disabled()
+    tpms = ['TPM_0']
+    foreach tpm : tpms
+        certs += 'env/' + tpm
+        systemd_alias += [
+            [
+                '../phosphor-certificate-manager@.service',
+                'multi-user.target.wants/phosphor-certificate-manager@' + tpm + '.service',
+            ],
+        ]
+    endforeach
+endif
+
 install_data(service_files, install_dir: systemd_system_unit_dir)
 
 install_data(busconfig, install_dir: busconfig_dir)
