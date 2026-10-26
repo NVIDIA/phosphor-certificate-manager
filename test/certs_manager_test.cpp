@@ -890,6 +890,49 @@ TEST_F(TestCertificates, TestInvalidCertificateFile)
     eventLoop(3);
 }
 
+/** @brief Check that a malformed PEM is rejected as InvalidCertificate, not
+ * InternalFailure, when the authority store already holds a certificate.
+ */
+TEST_F(TestCertificates, TestInstallMalformedPemWithPopulatedStore)
+{
+    std::string endpoint("truststore");
+    CertificateType type = CertificateType::authority;
+    std::string verifyUnit(ManagerInTest::unitToRestartInTest);
+    auto objPath = std::string(objectNamePrefix) + '/' +
+                   certificateTypeToString(type) + '/' + endpoint;
+    auto event = sdeventplus::Event::get_default();
+    bus.attach_event(event.get(), SD_EVENT_PRIORITY_NORMAL);
+    ManagerInTest manager(bus, event, objPath.c_str(), type, verifyUnit,
+                          certDir);
+    EXPECT_CALL(manager, reloadOrReset(Eq(ManagerInTest::unitToRestartInTest)))
+        .WillOnce(Return());
+    MainApp mainApp(&manager);
+
+    // Populate the store with one valid certificate
+    createNeverExpiredRootCertificate();
+    mainApp.install(certificateFile);
+    ASSERT_EQ(manager.getCertificates().size(), 1);
+    std::string original = manager.getCertificates()[0]->certificateString();
+
+    // Truncated PEM: BEGIN without END
+    std::string malformedFile("malformed.pem");
+    {
+        std::ofstream ofs(malformedFile, std::ofstream::out);
+        ofs << "-----BEGIN CERTIFICATE-----\n";
+        ofs << "ADD_SOME_INVALID_DATA_INTO_FILE\n";
+        ofs.close();
+        ASSERT_FALSE(ofs.fail());
+    }
+
+    EXPECT_THROW(mainApp.install(malformedFile), InvalidCertificate);
+    ASSERT_EQ(manager.getCertificates().size(), 1);
+    EXPECT_EQ(manager.getCertificates()[0]->certificateString(), original);
+
+    fs::remove(malformedFile);
+    // Process D-Bus calls
+    eventLoop(3);
+}
+
 /**
  * Class to generate private and certificate only file and test verification
  */
@@ -1895,6 +1938,8 @@ TEST_F(AuthoritiesListTest, ReplaceWithOversizedFileRejected)
     {
         std::ofstream out(oversized, std::ios::app);
         out << std::string(1024 * 1024 + 1, '\n');
+        out.close();
+        ASSERT_FALSE(out.fail());
     }
 
     using InvalidCertificateError =
