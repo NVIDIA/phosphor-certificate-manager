@@ -111,9 +111,11 @@ X509Ptr loadCert(const std::string& filePath)
     X509* x509 = cert.get();
     if (!PEM_read_bio_X509(bioCert.get(), &x509, nullptr, nullptr))
     {
-        lg2::error("Error occurred during PEM_read_bio_X509 call, FILE:{FILE}",
-                   "FILE", filePath);
-        elog<InternalFailure>();
+        lg2::error(
+            "Error occurred during PEM_read_bio_X509 call, FILE:{FILE}, ERRCODE:{ERRCODE}",
+            "FILE", filePath, "ERRCODE", ERR_get_error());
+        // Unparsable content is a client input error, not an internal one
+        elog<InvalidCertificate>(Reason("Invalid certificate file format"));
     }
     return cert;
 }
@@ -255,7 +257,7 @@ std::unique_ptr<X509, decltype(&::X509_free)> parseCert(const std::string& pem)
     {
         lg2::error("Error occurred during PEM_read_bio_X509 call, PEM:{PEM}",
                    "PEM", pem);
-        elog<InternalFailure>();
+        elog<InvalidCertificate>(Reason("Invalid certificate file format"));
     }
     return cert;
 }
