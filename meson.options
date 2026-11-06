@@ -44,6 +44,13 @@ option(
 )
 
 option(
+    'nvidia-tls-client-trust',
+    type: 'feature',
+    value: 'disabled',
+    description: 'Install the trust store for CAs the BMC trusts as a TLS client',
+)
+
+option(
     'authorities-list-name',
     type: 'string',
     value: 'trust_bundle',
