@@ -359,7 +359,11 @@ void Certificate::install(const std::string& certSrcFilePath, bool restore)
     // Load Certificate file into the X509 structure.
     internal::X509Ptr cert = loadCert(certSrcFilePath);
 
-    if (!restore)
+    // UEFI does not check the validity period of Secure Boot database
+    // entries, so the host keeps expired CAs in KEK and db.
+    const bool acceptExpired = certType == CertificateType::securebootDatabase;
+
+    if (!restore && !acceptExpired)
     {
         const ASN1_TIME* notAfter = X509_get_notAfter(cert.get());
         if (X509_cmp_current_time(notAfter) < 0)
@@ -371,7 +375,8 @@ void Certificate::install(const std::string& certSrcFilePath, bool restore)
     }
 
     // Perform validation
-    validateCertificateAgainstStore(*x509Store, *cert);
+    validateCertificateAgainstStore(
+        *x509Store, *cert, allowExpired || acceptExpired);
     validateCertificateStartDate(*cert);
     validateCertificateInSSLContext(*cert);
 
@@ -457,7 +462,7 @@ void Certificate::install(X509_STORE& x509Store, const std::string& pem,
     }
 
     // Perform validation; no type specific compare keys function
-    validateCertificateAgainstStore(x509Store, *cert);
+    validateCertificateAgainstStore(x509Store, *cert, allowExpired);
     validateCertificateStartDate(*cert);
     validateCertificateInSSLContext(*cert);
 

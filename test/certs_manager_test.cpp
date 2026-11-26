@@ -4,6 +4,7 @@
 #include "certs_manager.hpp"
 #include "csr.hpp"
 #include "lsp.hpp"
+#include "x509_utils.hpp"
 
 #include <openssl/bio.h>
 #include <openssl/ossl_typ.h>
@@ -165,6 +166,65 @@ class TestCertificates : public ::testing::Test
             std::system(
                 "openssl ca -batch -startdate 19700101000000Z -enddate "
                 "99991231235959Z -out cert.pem -infiles demoCA/server.csr"),
+            0);
+    }
+
+    void createExpiredCertificate()
+    {
+        // remove the old cert
+        fs::remove(certificateFile);
+
+        // Valid from 2020/01/01 to 2021/01/01; the private key is appended
+        // so that server installs fail only on the expiry check.
+        certificateFile = "cert.pem";
+        ASSERT_EQ(std::system("mkdir -p demoCA"), 0);
+        ASSERT_EQ(std::system("mkdir -p demoCA/private/"), 0);
+        ASSERT_EQ(std::system("mkdir -p demoCA/newcerts/"), 0);
+        ASSERT_EQ(std::system("touch demoCA/index.txt"), 0);
+        ASSERT_EQ(std::system("echo 1000 > demoCA/serial"), 0);
+        ASSERT_EQ(
+            std::system(
+                "openssl req -x509 -sha256 -newkey rsa:3072 -keyout "
+                "demoCA/private/cakey.pem -out demoCA/cacert.pem -nodes "
+                "-subj /O=openbmc-project.xyz/C=US/ST=CA/CN=localhost-ca"),
+            0);
+        ASSERT_EQ(std::system(
+                      "openssl req -new -newkey rsa:3072 -nodes -keyout "
+                      "demoCA/server.key -out demoCA/server.csr -subj "
+                      "/O=openbmc-project.xyz/C=US/ST=CA/CN=localhost-expired"),
+                  0);
+        ASSERT_EQ(
+            std::system(
+                "openssl ca -batch -startdate 20200101000000Z -enddate "
+                "20210101000000Z -out cert.pem -infiles demoCA/server.csr"),
+            0);
+        ASSERT_EQ(std::system("cat demoCA/server.key >> cert.pem"), 0);
+    }
+
+    void createExpiredCaCertificate()
+    {
+        // remove the old cert
+        fs::remove(certificateFile);
+
+        // Self-signed CA valid from 2020/01/01 to 2021/01/01, without a
+        // private key, like the CAs the host posts to KEK and db.
+        certificateFile = "cert.pem";
+        ASSERT_EQ(std::system("mkdir -p demoCA"), 0);
+        ASSERT_EQ(std::system("mkdir -p demoCA/private/"), 0);
+        ASSERT_EQ(std::system("mkdir -p demoCA/newcerts/"), 0);
+        ASSERT_EQ(std::system("touch demoCA/index.txt"), 0);
+        ASSERT_EQ(std::system("echo 1000 > demoCA/serial"), 0);
+        ASSERT_EQ(
+            std::system(
+                "openssl req -new -newkey rsa:3072 -nodes -keyout "
+                "demoCA/private/cakey.pem -out demoCA/ca.csr -subj "
+                "/O=openbmc-project.xyz/C=US/ST=CA/CN=localhost-expired-ca"),
+            0);
+        ASSERT_EQ(
+            std::system(
+                "openssl ca -batch -selfsign -extensions v3_ca -startdate "
+                "20200101000000Z -enddate 20210101000000Z -out cert.pem "
+                "-infiles demoCA/ca.csr"),
             0);
     }
 
@@ -412,6 +472,105 @@ TEST_F(TestCertificates, InvokeAuthorityInstallNeverExpiredRootCert)
     EXPECT_TRUE(compareFiles(certificateFile, verifyPath));
     // Process D-Bus calls
     eventLoop(5);
+}
+
+/** @brief Check that an expired certificate is rejected for HTTPS
+ */
+TEST_F(TestCertificates, InvokeServerInstallExpiredCert)
+{
+    std::string endpoint("https");
+    CertificateType type = CertificateType::server;
+    std::string installPath(certDir + "/" + certificateFile);
+    std::string verifyPath(installPath);
+    std::string verifyUnit(ManagerInTest::unitToRestartInTest);
+    auto objPath = std::string(objectNamePrefix) + '/' +
+                   certificateTypeToString(type) + '/' + endpoint;
+    auto event = sdeventplus::Event::get_default();
+    // Attach the bus to sd_event to service user requests
+    bus.attach_event(event.get(), SD_EVENT_PRIORITY_NORMAL);
+    ManagerInTest manager(bus, event, objPath.c_str(), type, verifyUnit,
+                          installPath);
+    MainApp mainApp(&manager);
+
+    createExpiredCertificate();
+    EXPECT_THROW(mainApp.install(certificateFile), InvalidCertificate);
+    EXPECT_FALSE(fs::exists(verifyPath));
+    // Process D-Bus calls
+    eventLoop(3);
+}
+
+/** @brief Check that the store validation rejects an expired self-signed CA
+ * unless expired certificates are allowed
+ */
+TEST_F(TestCertificates, ValidateExpiredCaAgainstStore)
+{
+    createExpiredCaCertificate();
+    auto x509Store = getX509Store(certificateFile);
+    auto cert = loadCert(certificateFile);
+
+    EXPECT_THROW(validateCertificateAgainstStore(*x509Store, *cert, false),
+                 InvalidCertificate);
+    EXPECT_NO_THROW(validateCertificateAgainstStore(*x509Store, *cert, true));
+}
+
+/** @brief Check that an expired CA is accepted into a Secure Boot database
+ * and restored from persistent storage at boot up
+ */
+TEST_F(TestCertificates, InvokeSecureBootDatabaseInstallExpiredCert)
+{
+    // NotAfter of createExpiredCaCertificate(), 2021-01-01T00:00:00Z
+    constexpr int expiredCaNotAfter = 1609459200;
+    std::string endpoint("db");
+    CertificateType type = CertificateType::securebootDatabase;
+    std::string verifyDir(certDir);
+    std::string verifyUnit(ManagerInTest::unitToRestartInTest);
+    auto objPath = std::string(objectNamePrefix) + '/' +
+                   certificateTypeToString(type) + '/' + endpoint;
+    auto event = sdeventplus::Event::get_default();
+    // Attach the bus to sd_event to service user requests
+    bus.attach_event(event.get(), SD_EVENT_PRIORITY_NORMAL);
+
+    // What the first boot leaves in persistent storage
+    fs::path persisted = certDir + "_persisted";
+    fs::create_directory(persisted);
+    {
+        ManagerInTest manager(bus, event, objPath.c_str(), type, verifyUnit,
+                              verifyDir);
+        EXPECT_CALL(manager,
+                    reloadOrReset(Eq(ManagerInTest::unitToRestartInTest)))
+            .WillOnce(Return());
+        MainApp mainApp(&manager);
+
+        createExpiredCaCertificate();
+        mainApp.install(certificateFile);
+
+        std::vector<std::unique_ptr<Certificate>>& certs =
+            manager.getCertificates();
+
+        ASSERT_EQ(certs.size(), 1);
+        EXPECT_EQ(certs.front()->validNotAfter(), expiredCaNotAfter);
+        EXPECT_TRUE(fs::exists(verifyDir + "/1"));
+        // Process D-Bus calls
+        eventLoop(3);
+        for (const auto& entry : fs::directory_iterator(verifyDir))
+        {
+            if (entry.is_regular_file())
+            {
+                fs::copy_file(entry.path(),
+                              persisted / entry.path().filename());
+            }
+        }
+    }
+
+    ManagerInTest restored(
+        bus, event, objPath.c_str(), type, verifyUnit, persisted);
+    auto& certs = restored.getCertificates();
+    ASSERT_EQ(certs.size(), 1);
+    EXPECT_EQ(certs.front()->validNotAfter(), expiredCaNotAfter);
+    EXPECT_EQ(fs::path(certs.front()->getObjectPath()).filename(), "1");
+
+    eventLoop(3);
+    fs::remove_all(persisted);
 }
 
 /** @brief Check if in authority mode user can't install the same

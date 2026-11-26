@@ -142,7 +142,8 @@ void validateCertificateStartDate(X509& cert)
     }
 }
 
-void validateCertificateAgainstStore(X509_STORE& x509Store, X509& cert)
+void validateCertificateAgainstStore(X509_STORE& x509Store, X509& cert,
+                                     bool allowExpiredCert)
 {
     int errCode = X509_V_OK;
     X509StoreCtxPtr storeCtx(X509_STORE_CTX_new(), ::X509_STORE_CTX_free);
@@ -187,12 +188,12 @@ void validateCertificateAgainstStore(X509_STORE& x509Store, X509& cert)
 
     // Allow certificate upload, for "certificate is not yet valid" and
     // trust chain related errors.
-    // If ALLOW_EXPIRED is defined, allow expired certificate so that it
+    // If allowExpiredCert is set, allow expired certificate so that it
     // could be replaced
     bool isOK = (errCode == X509_V_OK) ||
                 (errCode == X509_V_ERR_CERT_NOT_YET_VALID) ||
                 isTrustChainError(errCode) ||
-                (allowExpired && errCode == X509_V_ERR_CERT_HAS_EXPIRED);
+                (allowExpiredCert && errCode == X509_V_ERR_CERT_HAS_EXPIRED);
 
     if (!isOK)
     {
