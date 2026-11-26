@@ -37,9 +37,11 @@ void validateCertificateStartDate(X509& cert);
  * throws error if certificate is not valid
  * @param[in] x509Store Reference to trusted certificates store
  * @param[in] cert Reference to certificate to be validated
+ * @param[in] allowExpiredCert Accept the certificate if it has expired
  * @return void
  */
-void validateCertificateAgainstStore(X509_STORE& x509Store, X509& cert);
+void validateCertificateAgainstStore(X509_STORE& x509Store, X509& cert,
+                                     bool allowExpiredCert);
 
 /**
  * @brief Validates the certificate can be used in an SSL context, otherwise,
