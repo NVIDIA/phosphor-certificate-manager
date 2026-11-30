@@ -58,6 +58,13 @@ option(
 )
 
 option(
+    'nvidia-nst-client-cert',
+    type: 'feature',
+    value: 'disabled',
+    description: 'Install the store for the certificate the NST gateway presents as a TLS client',
+)
+
+option(
     'authorities-list-name',
     type: 'string',
     value: 'trust_bundle',

@@ -82,6 +82,18 @@ if get_option('nvidia-tls-client-trust').allowed()
     ]
 endif
 
+if get_option('nvidia-nst-client-cert').allowed()
+    busconfig += 'busconfig/nvidia-nst-client-cert-config.conf'
+    # The file name is the unit instance: no '-' (%I turns '-' into '/').
+    certs += 'env/nvidiaNstClient'
+    systemd_alias += [
+        [
+            '../phosphor-certificate-manager@.service',
+            'multi-user.target.wants/phosphor-certificate-manager@nvidiaNstClient.service',
+        ],
+    ]
+endif
+
 if not get_option('config-profiles').disabled()
     busconfig += 'busconfig/phosphor-authority-profile-config.conf'
     databases = ['profileNvidia', 'profileOem', 'profileNoneDefault']
