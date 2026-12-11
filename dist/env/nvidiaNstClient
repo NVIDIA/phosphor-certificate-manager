@@ -1,0 +1,12 @@
+#Redfish URI: /redfish/v1/Managers/<id>/Oem/Nvidia/NST/ClientCertificates
+#D-Bus object path: /xyz/openbmc_project/certs/client/nstClient
+ENDPOINT=nstClient
+
+#Path for the certificate file (certificate and private key)
+CERTPATH=/etc/ssl/certs/nst-client/client.pem
+
+#Units to restart: none, its users watch this store over D-Bus
+UNIT=""
+
+#Type of service
+TYPE=client
