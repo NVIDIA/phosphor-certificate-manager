@@ -249,7 +249,8 @@ class TestCertificates : public ::testing::Test
         cmd += "-keyout cert.pem -out cert.pem -days 365 ";
         cmd += "-subj /O=openbmc-project.xyz/CN=test-ext-key ";
         cmd +=
-            "-addext \"extendedKeyUsage = serverAuth, clientAuth, codeSigning\"";
+            "-addext \"extendedKeyUsage = serverAuth, clientAuth, codeSigning, "
+            "timeStamping\"";
         ASSERT_EQ(std::system(cmd.c_str()), 0);
     }
 
@@ -2847,6 +2848,9 @@ TEST_F(TestCertificates, TestExtendedKeyUsagePresent)
               keyUsageList.end());
     EXPECT_NE(std::find(keyUsageList.begin(), keyUsageList.end(),
                         "CodeSigning"),
+              keyUsageList.end());
+    EXPECT_NE(std::find(keyUsageList.begin(), keyUsageList.end(),
+                        "Timestamping"),
               keyUsageList.end());
 }
 

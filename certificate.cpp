@@ -89,7 +89,7 @@ std::map<int, std::string> extendedKeyUsageToRfStr = {
     {NID_client_auth, "ClientAuthentication"},
     {NID_email_protect, "EmailProtection"},
     {NID_OCSP_sign, "OCSPSigning"},
-    {NID_ad_timeStamping, "Timestamping"},
+    {NID_time_stamp, "Timestamping"},
     {NID_code_sign, "CodeSigning"}};
 
 /**
