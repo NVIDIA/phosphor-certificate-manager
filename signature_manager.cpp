@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <system_error>
 #include <utility>
 
 namespace phosphor::certs
@@ -46,6 +47,20 @@ using InvalidCertificateReason = ::phosphor::logging::xyz::openbmc_project::
 using ::sdbusplus::xyz::openbmc_project::Common::Error::InvalidArgument;
 using Argument =
     ::phosphor::logging::xyz::openbmc_project::Common::InvalidArgument;
+
+// Returns false only if the file is still there
+static bool removeSignatureFile(const fs::path& file)
+{
+    std::error_code ec;
+    if (!fs::remove(file, ec) && ec)
+    {
+        log<level::ERR>("Failed to remove signature file",
+                        entry("PATH=%s", file.c_str()),
+                        entry("ERR=%s", ec.message().c_str()));
+        return false;
+    }
+    return true;
+}
 
 } // namespace
 
@@ -194,6 +209,36 @@ void SigManager::createSignatures()
                     continue;
                 }
                 auto signatureId = std::stoull(path.path().filename());
+                // An interrupted write can leave an empty file. It never holds
+                // a valid signature or owner, and keeping it makes every later
+                // Add that reuses this id fail. If a file cannot be removed,
+                // the id stays allocated so that no Add loads what is left.
+                std::error_code ec;
+                fs::path ownerPath = path.path().string() + ".owner";
+                if (fs::file_size(path, ec) == 0 && !ec)
+                {
+                    log<level::ERR>("Removing empty signature file",
+                                    entry("PATH=%s", path.path().c_str()));
+                    // Owner first: an empty body left behind keeps the id
+                    // allocated after a restart, an owner left behind would
+                    // be loaded by the next Add on this id.
+                    if (!removeSignatureFile(ownerPath) ||
+                        !removeSignatureFile(path))
+                    {
+                        allocId(signatureId);
+                    }
+                    continue;
+                }
+                if (fs::file_size(ownerPath, ec) == 0 && !ec)
+                {
+                    log<level::ERR>("Removing empty signature owner file",
+                                    entry("PATH=%s", ownerPath.c_str()));
+                    if (!removeSignatureFile(ownerPath))
+                    {
+                        allocId(signatureId);
+                        continue;
+                    }
+                }
                 allocId(signatureId);
                 try
                 {

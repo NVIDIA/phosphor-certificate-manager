@@ -4,6 +4,7 @@
 #include "certs_manager.hpp"
 #include "csr.hpp"
 #include "lsp.hpp"
+#include "signature_manager.hpp"
 #include "x509_utils.hpp"
 
 #include <openssl/bio.h>
@@ -831,6 +832,65 @@ TEST_F(TestCertificates, InvokeSecureBootDatabaseInstallExpiredCert)
 
     eventLoop(3);
     fs::remove_all(persisted);
+}
+
+/** @brief Check that empty signature and owner files left by an interrupted
+ * write are removed at restore and the freed id can be added again
+ */
+TEST_F(TestCertificates, SecureBootSignatureRestoreRemovesEmptyFiles)
+{
+    CertificateType type = CertificateType::securebootDatabase;
+    auto objPath = std::string(objectNamePrefix) + '/' +
+                   certificateTypeToString(type) + "/dbx";
+    fs::path sigDir = certDir + "/dbx";
+    const std::string sig1(64, '1');
+    const std::string sig2(64, '2');
+    const std::string sig3(64, '3');
+    auto event = sdeventplus::Event::get_default();
+    // Attach the bus to sd_event to service user requests
+    bus.attach_event(event.get(), SD_EVENT_PRIORITY_NORMAL);
+    {
+        SigManager manager(bus, event, objPath.c_str(), type, sigDir);
+        manager.add(sig1, SignatureFormat::EFI_CERT_SHA256_GUID);
+        manager.add(sig2, SignatureFormat::EFI_CERT_SHA256_GUID);
+        manager.add(sig3, SignatureFormat::EFI_CERT_SHA256_GUID);
+        ASSERT_EQ(manager.getSignatures().size(), 3);
+        eventLoop(3);
+    }
+
+    // Signature 2 truncated with a stale owner, owner of signature 3 truncated
+    std::ofstream sig2File(sigDir / "2", std::ios::trunc);
+    sig2File.close();
+    ASSERT_TRUE(sig2File);
+    std::ofstream owner2File(sigDir / "2.owner", std::ios::trunc);
+    owner2File << "stale";
+    ASSERT_TRUE(owner2File);
+    owner2File.close();
+    ASSERT_TRUE(owner2File);
+    std::ofstream owner3File(sigDir / "3.owner", std::ios::trunc);
+    owner3File.close();
+    ASSERT_TRUE(owner3File);
+    ASSERT_EQ(fs::file_size(sigDir / "2"), 0);
+    std::ifstream owner2In(sigDir / "2.owner");
+    std::string owner2Content;
+    ASSERT_TRUE(std::getline(owner2In, owner2Content));
+    ASSERT_EQ(owner2Content, "stale");
+    ASSERT_TRUE(fs::exists(sigDir / "3.owner"));
+    ASSERT_EQ(fs::file_size(sigDir / "3.owner"), 0);
+
+    SigManager restored(bus, event, objPath.c_str(), type, sigDir);
+    EXPECT_EQ(restored.getSignatures().size(), 2);
+    EXPECT_FALSE(fs::exists(sigDir / "2"));
+    EXPECT_FALSE(fs::exists(sigDir / "2.owner"));
+    EXPECT_TRUE(fs::exists(sigDir / "3"));
+    EXPECT_FALSE(fs::exists(sigDir / "3.owner"));
+
+    std::string path =
+        restored.add(sig2, SignatureFormat::EFI_CERT_SHA256_GUID);
+    EXPECT_EQ(fs::path(path).filename().string(), "2");
+    EXPECT_EQ(restored.getSignatures().size(), 3);
+    EXPECT_GT(fs::file_size(sigDir / "2"), 0);
+    eventLoop(3);
 }
 
 /** @brief Check if in authority mode user can't install the same
